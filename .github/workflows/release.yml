@@ -1,0 +1,112 @@
+# Source mode: this PUBLIC repo builds and publishes entro314-labs/snippr (private) on
+# GitHub-hosted runners, which cost nothing in a public repository. entro314-labs/snippr runs its tests,
+# then sends a repository_dispatch with the tag. Every job here checks the source out with
+# SOURCE_TOKEN (a fine-grained PAT with Contents: read on that repo) or SOURCE_DEPLOY_KEY.
+# Never add self-hosted runner labels or a pull_request trigger here. Kit README: "Source mode".
+name: Release
+
+on:
+  # Sent by the private repo once its tests pass.
+  repository_dispatch:
+    types: [release]
+  # Manual run, or a retry of failed legs with the same tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag of the private source repo to build (e.g. v1.0.0, v1.0.0-alpha.1)'
+        required: true
+        type: string
+      build_targets:
+        description: >-
+          Retry lever: only build these legs (comma-separated updater keys). Empty = all. The run
+          reuses the existing draft, so successful legs' assets are kept.
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.event.client_payload.tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # Pinned to a reviewed kit commit, never @main (it runs with contents: write).
+    # 9d84468 = kit main 2026-12-01: source mode (source_repo + SOURCE_TOKEN or SOURCE_DEPLOY_KEY).
+    uses: entro314-labs/tauri-release-kit/.github/workflows/release.yml@9d844684fc78fd1c7104f22f40839b2018680997
+    # The ceiling for every job in the kit's workflow: a nested job asking for
+    # more fails the WHOLE run at start-up. attest needs id-token + attestations.
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+      attestations: write
+    with:
+      app_display_name: 'Snippr'
+      project_path: '.'
+      cargo_package: 'snippr'
+      node_version: '26'
+      tag: ${{ inputs.tag || github.event.client_payload.tag }}
+      source_repo: 'entro314-labs/snippr'
+      build_targets: ${{ inputs.build_targets || github.event.client_payload.build_targets || '' }}
+      # deb + rpm + AppImage on both Linux legs (the kit default). The RPM is
+      # the only Linux artifact Tauri can sign, and the deb is what the flatpak
+      # and AUR jobs below repack.
+      linux_bundles: 'deb,rpm,appimage'
+      # Homebrew: stable → `snippr`, prereleases → `snippr@alpha` / `snippr@beta`
+      # (requires the HOMEBREW_TAP_TOKEN secret; skips with a warning without it).
+      # product_name must equal tauri.conf.json's productName — it is the asset
+      # filename stem (Snippr_X.Y.Z_aarch64.dmg).
+      product_name: 'Snippr'
+      homebrew_tap: 'entro314-labs/homebrew-tap'
+      cask_desc: 'Local-first desktop library for snippets, scripts, prompts, and AI blueprints'
+      # The public mirror, not the app repo — that repo is private, so a cask
+      # homepage pointing at it 404s for everyone who installs from the tap.
+      cask_homepage: 'https://github.com/entro314-labs/snippr-releases'
+      bundle_identifier: 'com.snippr.app'
+    secrets: inherit
+
+  # Flatpak, built by repacking the .deb the release above published. Skips
+  # itself with a warning if that .deb is absent, so it can never retroactively
+  # fail a release that already shipped.
+  flatpak:
+    needs: release
+    uses: entro314-labs/tauri-release-kit/.github/workflows/flatpak.yml@9d844684fc78fd1c7104f22f40839b2018680997
+    permissions:
+      contents: write
+    with:
+      tag: ${{ inputs.tag || github.event.client_payload.tag }}
+      source_repo: 'entro314-labs/snippr'
+      # Must equal tauri.conf.json > identifier.
+      app_id: 'com.snippr.app'
+      product_name: 'Snippr'
+      arches: 'x86_64,aarch64'
+      metainfo: 'flatpak.metainfo.xml'
+      # The app builds with tauri's `tray-icon` feature, so the Flatpak needs
+      # the two tray permissions. The alternative is
+      # TrayIconBuilder::temp_dir_path() into the app cache dir, which needs
+      # none — worth doing before a Flathub submission, where every permission
+      # is questioned.
+      tray_icon: true
+    secrets: inherit
+
+  # Arch User Repository. Without the AUR_SSH_PRIVATE_KEY secret this renders
+  # and validates the PKGBUILD (checksums, sources, .SRCINFO, namcap) and
+  # uploads it as an artifact without publishing — which is the right way to
+  # run it until the key exists.
+  aur:
+    needs: release
+    uses: entro314-labs/tauri-release-kit/.github/workflows/aur.yml@9d844684fc78fd1c7104f22f40839b2018680997
+    with:
+      tag: ${{ inputs.tag || github.event.client_payload.tag }}
+      # The -bin suffix is required by Arch for prebuilt binaries.
+      pkgname: 'snippr-bin'
+      pkgdesc: 'Local-first desktop library for snippets, scripts, prompts, and AI blueprints'
+      url: 'https://github.com/entro314-labs/snippr-releases'
+      license: 'MIT'
+      maintainer: 'Dominikos Pritis <hey@myroomie.gr>'
+      provides: 'snippr'
+      conflicts: 'snippr'
+    secrets: inherit

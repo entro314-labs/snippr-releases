@@ -35,7 +35,7 @@ jobs:
   release:
     # Pinned to a reviewed kit commit, never @main (it runs with contents: write).
     # 335db2d = kit main 2026-12-01: source mode, SPDX-only SBOM.
-    uses: entro314-labs/tauri-release-kit/.github/workflows/release.yml@335db2d9a9fadab6ee8b552cc5006321d855b5de
+    uses: entro314-labs/tauri-release-kit/.github/workflows/release.yml@5c6a23ee1868283a6f208fefe979649495160f44
     # The ceiling for every job in the kit's workflow: a nested job asking for
     # more fails the WHOLE run at start-up. attest needs id-token + attestations.
     permissions:
@@ -74,7 +74,7 @@ jobs:
   # run it until the key exists.
   aur:
     needs: release
-    uses: entro314-labs/tauri-release-kit/.github/workflows/aur.yml@335db2d9a9fadab6ee8b552cc5006321d855b5de
+    uses: entro314-labs/tauri-release-kit/.github/workflows/aur.yml@5c6a23ee1868283a6f208fefe979649495160f44
     with:
       tag: ${{ inputs.tag || github.event.client_payload.tag }}
       # The -bin suffix is required by Arch for prebuilt binaries.
@@ -93,7 +93,7 @@ jobs:
   arch-repo:
     needs: release
     if: ${{ !cancelled() && needs.release.outputs.published == 'true' }}
-    uses: entro314-labs/tauri-release-kit/.github/workflows/arch-repo.yml@335db2d9a9fadab6ee8b552cc5006321d855b5de
+    uses: entro314-labs/tauri-release-kit/.github/workflows/arch-repo.yml@5c6a23ee1868283a6f208fefe979649495160f44
     permissions:
       contents: read
     with:
